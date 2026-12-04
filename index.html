@@ -1346,7 +1346,7 @@
         </span>
       </div>
       <div class="d1-filters" id="d1Filters">
-        <label>Situação<select id="d1FSit" class="d1-filter"><option value="">Todos</option><option value="done">Já consultados</option><option value="pend">Aguardando consulta</option></select></label>
+        <label>Situação<select id="d1FSit" class="d1-filter"><option value="hoje" selected>Todos + os que consultei hoje (inclusive os que saíram do D-1)</option><option value="">Só os do card D-1</option><option value="done">Já consultados</option><option value="pend">Aguardando consulta</option></select></label>
         <label>Rota<select id="d1FRota" class="d1-filter"><option value="">Todas</option></select></label>
         <label>Status<select id="d1FStatus" class="d1-filter"><option value="">Todos</option></select></label>
         <label>Tipo<select id="d1FTipo" class="d1-filter"><option value="">Todos</option><option value="vol">Só volumoso</option><option value="nvol">Sem volumoso</option></select></label>
@@ -3362,6 +3362,14 @@
   function d1ReportIds(){
     let ids = d1CardIds(); // report = os mesmos pacotes do card D-1
     const v = x => (document.getElementById(x) || {}).value || '';
+    if(v('d1FSit') === 'hoje'){
+      // volta também os pacotes que já consultei hoje e que saíram do D-1 (processados / sumiram dos faltantes)
+      const tem = new Set(ids);
+      Object.keys(d1Data).forEach(id => {
+        const r = d1Data[id];
+        if(r && r.ciclo === d1CicloAtual() && (r.dt || r.nome) && !tem.has(id)){ ids.push(id); tem.add(id); }
+      });
+    }
     const fSit = v('d1FSit'), fRota = v('d1FRota'), fSt = v('d1FStatus'), fTipo = v('d1FTipo'), fColab = v('d1FColab');
     const fTxt = v('d1FText').trim().toLowerCase();
     const pendSet = fSit === 'pend' ? new Set(d1PendIds()) : null; // mesmos pendentes do contador da análise
@@ -3457,7 +3465,10 @@
     const now = new Date();
     document.getElementById('d1ReportWhen').textContent = 'Atualizado ' + now.toLocaleDateString('pt-BR', {day:'2-digit', month:'2-digit'}) + ' às ' + now.toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'});
     document.getElementById('d1rTotal').textContent = fmt(fullIds.length);
-    document.getElementById('d1FCount').textContent = fullIds.length === all.length ? fmt(all.length) + ' pacotes no report' : fmt(fullIds.length) + ' de ' + fmt(all.length) + ' pacotes (filtrado)';
+    const extraSaiu = fullIds.filter(id => !all.includes(id)).length;
+    document.getElementById('d1FCount').textContent = extraSaiu
+      ? fmt(fullIds.length) + ' pacotes no report (' + fmt(all.length) + ' do card D-1 + ' + fmt(extraSaiu) + ' já consultados que saíram)'
+      : (fullIds.length === all.length ? fmt(all.length) + ' pacotes no report' : fmt(fullIds.length) + ' de ' + fmt(all.length) + ' pacotes (filtrado)');
     const nVelho = fullIds.filter(d1Velho).length;
     const nDone = fullIds.filter(d1Done).length - nVelho, nPend = fullIds.length - nDone - nVelho;
     let lastGroup = null;
@@ -3647,7 +3658,7 @@
   ['d1FSit','d1FRota','d1FStatus','d1FTipo','d1FColab'].forEach(x => document.getElementById(x).addEventListener('change', ()=>{ d1Page = 0; renderD1Report(); }));
   document.getElementById('d1FText').addEventListener('input', ()=>{ d1Page = 0; renderD1Report(); });
   document.getElementById('btnD1FClear').addEventListener('click', ()=>{
-    ['d1FSit','d1FRota','d1FStatus','d1FTipo','d1FColab','d1FText'].forEach(x => document.getElementById(x).value = '');
+    ['d1FSit','d1FRota','d1FStatus','d1FTipo','d1FColab','d1FText'].forEach(x => document.getElementById(x).value = ''); document.getElementById('d1FSit').value = 'hoje';
     d1Page = 0; renderD1Report();
   });
   document.getElementById('d1PageSize').addEventListener('change', ()=>{ d1Page = 0; renderD1Report(); });
