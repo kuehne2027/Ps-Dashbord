@@ -3126,7 +3126,12 @@
     const d = new Date(Date.now() - D1_CORTE_H*36e5);
     return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
   }
-  function d1DoCiclo(r){ return !!(r && r.ciclo === d1CicloAtual()); }
+  // ciclo anterior também vale: a análise feita antes da virada (06:00) não some de manhã
+  function d1CicloAnterior(){
+    const d = new Date(Date.now() - D1_CORTE_H*36e5 - 864e5);
+    return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+  }
+  function d1DoCiclo(r){ return !!(r && (r.ciclo === d1CicloAtual() || r.ciclo === d1CicloAnterior())); }
   function d1LimpaForaDoCiclo(){
     for(const id in d1Data){ if(!d1Dirty[id] && !d1DoCiclo(d1Data[id])) delete d1Data[id]; }
   }
