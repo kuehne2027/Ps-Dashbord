@@ -2988,20 +2988,16 @@
   }
 
   function buildExtractSheet(ids, comparar){
-    // só as colunas que a Isis usa (na aba D-1 entram ainda a colagem e o resultado, depois do ID)
+    // só as colunas que a Isis usa (na aba D-1 entram ainda a colagem e o resultado, depois de Quem bipou)
     const cols = [
-      ['ID do Pacote', 15], ['Rota', 12], ['Última movimentação', 19], ['Quem bipou', 30], ['Localização', 24],
-      ['Data prometida', 15], ['Chegada prevista da origem', 26], ['Link no sistema', 16]
+      ['Link no sistema', 16], ['ID do Pacote', 15], ['Rota', 12], ['Última movimentação', 19], ['Quem bipou', 30], ['Localização', 24]
     ];
     const linhas = ids.map(id => {
       const row = d1Row(id) || {};
-      const rec = (base1Data.records && base1Data.records.get(id)) || {};
       const mov = ultimaMovimentacao(id, row);
-      const ch = rec.facility && base1Data.arrivalByOrigin ? base1Data.arrivalByOrigin.get(rec.facility) : null;
       return [
-        id, d1Rota(id), xlData(mov.dt), mov.nome, row.loc || '',
-        xlData(rec.promiseEnd, true), ch ? [ch.dateStr, ch.timeStr].filter(Boolean).join(' ') : '',
-        { t:'s', v:'Abrir pacote', l:{ Target: D1_MELI_URL + encodeURIComponent(id) } }
+        { t:'s', v:'Abrir pacote', l:{ Target: D1_MELI_URL + encodeURIComponent(id) } },
+        id, d1Rota(id), xlData(mov.dt), mov.nome, row.loc || ''
       ].map(v => v === '' ? null : v); // vazio fica vazio de verdade
     });
     if(comparar) addCompareCols(cols, linhas);
@@ -3011,15 +3007,15 @@
     return ws;
   }
 
-  // ---- comparação dentro da aba D-1: cola os IDs novos na coluna B, a C responde e o que bate fica azul ----
-  const CMP_FIM = 10000; // até que linha a coluna B é lida
+  // ---- comparação dentro da aba D-1: cola os IDs novos na coluna F, a G responde e o que bate fica azul ----
+  const CMP_FIM = 10000; // até que linha a coluna F é lida
   function addCompareCols(cols, linhas){
-    const B = '$B$2:$B$' + CMP_FIM;
-    cols.splice(1, 0, ['COLE OS NOVOS IDs AQUI', 28], ['Resultado', 26]);
+    const F = '$F$2:$F$' + CMP_FIM;
+    cols.splice(5, 0, ['COLE OS NOVOS IDs AQUI', 28], ['Resultado', 26]);
     linhas.forEach((l, k) => {
-      const a = 'A' + (k + 2);
+      const a = 'B' + (k + 2);
       // CONT.SE duas vezes: pega o ID colado como número, como texto e com espaço sobrando
-      l.splice(1, 0, null, { t:'s', v:'', f: 'IF(COUNTA(' + B + ')=0,"",IF(COUNTIF(' + B + ',' + a + ')+COUNTIF(' + B + ',"*"&' + a + '&"*")>0,"AINDA NO D-1","JÁ SAIU"))' });
+      l.splice(5, 0, null, { t:'s', v:'', f: 'IF(COUNTA(' + F + ')=0,"",IF(COUNTIF(' + F + ',' + a + ')+COUNTIF(' + F + ',"*"&' + a + '&"*")>0,"AINDA NO D-1","JÁ SAIU"))' });
     });
   }
   // o SheetJS não grava cor: acrescenta no arquivo pronto o cabeçalho azul, a linha 1 fixa e a pintura automática da aba D-1
@@ -3042,12 +3038,12 @@
     });
     wb.SheetNames.forEach((nome, k) => editar('/xl/worksheets/sheet' + (k + 1) + '.xml', x => {
       x = x.replace(/<sheetViews>[\s\S]*?<\/sheetViews>/, '<sheetViews><sheetView workbookViewId="0"' + (k ? '' : ' tabSelected="1"') + '><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
-      x = x.replace(/<row r="1"[^>]*>[\s\S]*?<\/row>/, r => r.replace(/<c r="([A-Z]+)1"/g, (m, c) => m + ' s="' + (nXf + (nome === 'D-1' && c === 'B' ? 1 : 0)) + '"'));
+      x = x.replace(/<row r="1"[^>]*>[\s\S]*?<\/row>/, r => r.replace(/<c r="([A-Z]+)1"/g, (m, c) => m + ' s="' + (nXf + (nome === 'D-1' && c === 'F' ? 1 : 0)) + '"'));
       if(nome !== 'D-1') return x;
-      x = x.replace(/<col min="2" max="2"/, m => m + ' style="' + (nXf + 2) + '"');
+      x = x.replace(/<col min="6" max="6"/, m => m + ' style="' + (nXf + 2) + '"');
       const ult = Math.max(2, nD1 + 1);
-      const cf = '<conditionalFormatting sqref="A2:A' + ult + ' C2:C' + ult + '"><cfRule type="expression" dxfId="0" priority="1"><formula>$C2="AINDA NO D-1"</formula></cfRule></conditionalFormatting>'
-        + '<conditionalFormatting sqref="B2:B' + CMP_FIM + '"><cfRule type="expression" dxfId="0" priority="2"><formula>AND($B2&lt;&gt;"",COUNTIF($A$2:$A$' + ult + ',TRIM(SUBSTITUTE($B2,"\u00a0","")))&gt;0)</formula></cfRule></conditionalFormatting>';
+      const cf = '<conditionalFormatting sqref="B2:B' + ult + ' G2:G' + ult + '"><cfRule type="expression" dxfId="0" priority="1"><formula>$G2="AINDA NO D-1"</formula></cfRule></conditionalFormatting>'
+        + '<conditionalFormatting sqref="F2:F' + CMP_FIM + '"><cfRule type="expression" dxfId="0" priority="2"><formula>AND($F2&lt;&gt;"",COUNTIF($B$2:$B$' + ult + ',TRIM(SUBSTITUTE($F2,"\u00a0","")))&gt;0)</formula></cfRule></conditionalFormatting>';
       return x.replace(/<autoFilter[^>]*?(?:\/>|>[\s\S]*?<\/autoFilter>)/, m => m + cf);
     }));
     return new Blob([new Uint8Array(XLSX.CFB.write(zip, { type:'array', fileType:'zip', compression:true }))], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
