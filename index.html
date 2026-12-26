@@ -962,7 +962,7 @@
       <span class="export-icon">📋</span> Copiar / Compartilhar
     </button>
     <button class="export-btn" id="btnExtractData" disabled>
-      <span class="export-icon">🔢</span> Extrair IDs (D-1 / On Way / Recebido)
+      <span class="export-icon">🔢</span> Baixar Excel completo (D-1 / On Way / Recebido)
     </button>
     <button class="export-btn" id="btnClearSaved" type="button" title="Remove as bases salvas no banco de dados do painel">
       <span class="export-icon">🗑️</span> Limpar dados salvos
@@ -2249,8 +2249,11 @@
       const inboundRaw = inboundIdx === -1 ? '' : (r[inboundIdx]||'').trim();
       const inboundDate = parseInboundDate(inboundRaw);
       const detalhe = detalheIdx === -1 ? '' : (r[detalheIdx]||'').trim();
-      out.push({id, loc, rota, inboundRaw, inboundDate, detalhe});
+      out.push({id, loc, rota, inboundRaw, inboundDate, detalhe, cols: r});
     }
+    // colunas do CSV que o painel não usa: vão junto no Excel exportado
+    const usadas = new Set([idIdx, locIdx, rotaIdx, inboundIdx, detalheIdx]);
+    out.extras = header.map((h, i) => ({ nome: String(h || '').trim(), i })).filter(c => c.nome && !usadas.has(c.i));
     return out;
   }
 
@@ -2964,36 +2967,102 @@
     );
   }
 
+  // "2026-12-26T14:32" ou Date -> célula de data de verdade do Excel (dá pra filtrar e ordenar)
+  function xlData(v, soDia){
+    if(!v) return null;
+    let p;
+    if(v instanceof Date){ if(isNaN(v)) return null; p = [v.getFullYear(), v.getMonth()+1, v.getDate(), v.getHours(), v.getMinutes()]; }
+    else { const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/); if(!m) return String(v); p = m.slice(1).map(x => Number(x || 0)); }
+    const serial = (Date.UTC(p[0], p[1]-1, p[2], soDia ? 0 : p[3], soDia ? 0 : p[4]) - Date.UTC(1899, 11, 30)) / 86400000;
+    return { t:'n', v: serial, z: soDia ? 'dd/mm/yyyy' : 'dd/mm/yyyy hh:mm' };
+  }
+  function xlLocal(d){ return d.getFullYear() + '-' + d1Pad(d.getMonth()+1) + '-' + d1Pad(d.getDate()) + 'T' + d1Pad(d.getHours()) + ':' + d1Pad(d.getMinutes()); }
+
+  // última movimentação conhecida do pacote = a mais recente entre a Análise D-1
+  // (consulta/query aplicada), a query de bipagens subida e a data de inbound do CSV
+  function ultimaMovimentacao(id, row){
+    const c = [];
+    const r = d1DoCiclo(d1Data[id]) ? d1Data[id] : null;
+    if(r && r.dt) c.push({ dt: r.dt, nome: d1NomeOf(r), uid: r.uid || '', st: d1Status(id).label, fonte: r.src === 'query' ? 'Query de bipagens' : 'Consulta no sistema' });
+    const b = d1Bip.get(id), bdt = b ? d1BipLocal(b.raw) : '';
+    if(bdt) c.push({ dt: bdt, nome: d1NomeOf({ uid: b.uid }), uid: b.uid || '', st: b.sub ? d1SubLabel(b.sub) : '', fonte: 'Query de bipagens' });
+    if(row && row.inboundDate && !isNaN(row.inboundDate)) c.push({ dt: xlLocal(row.inboundDate), nome:'', uid:'', st:'Entrada na estação (inbound)', fonte:'CSV de faltantes' });
+    return c.reduce((m, x) => !m || x.dt.slice(0,16) > m.dt.slice(0,16) ? x : m, null) || { dt:'', nome:'', uid:'', st:'', fonte:'Sem movimentação registrada' };
+  }
+
+  function buildExtractSheet(ids){
+    const agora = new Date();
+    const extras = (base2Rows && base2Rows.extras) || [];
+    const cols = [
+      // primeiro o que vai no report, depois o que ajuda na análise
+      ['ID do Pacote', 15], ['Rota', 12], ['Última movimentação', 19], ['Status da última movimentação', 30], ['Quem bipou', 30], ['Horas parado', 13], ['Detalhe', 14], ['Descrição', 34],
+      ['Localização', 24], ['Ilha', 7], ['Origem', 12], ['Status na planification', 22], ['Data de inbound', 17], ['Data prometida', 15], ['Prazo', 10], ['Chegada prevista da origem', 26],
+      ['ID do usuário', 14], ['Fonte da movimentação', 26], ['Reconsultado em', 17], ['Link no sistema', 16],
+      ...extras.map(c => [c.nome, Math.min(40, Math.max(14, c.nome.length + 2))])
+    ];
+    const linhas = ids.map(id => {
+      const row = d1Row(id) || {};
+      const rec = (base1Data.records && base1Data.records.get(id)) || {};
+      const r = d1DoCiclo(d1Data[id]) ? d1Data[id] : {};
+      const mov = ultimaMovimentacao(id, row);
+      const rota = d1Rota(id);
+      const ilha = (rota.match(/^[A-Za-z]+/) || [''])[0].toUpperCase();
+      const [stMain, stSub] = String(rec.status || '').split('|');
+      const pe = rec.promiseEnd && !isNaN(rec.promiseEnd) ? rec.promiseEnd : null;
+      const prazo = !pe ? '' : (sameDay(pe, agora) ? 'On Time' : (pe < agora ? 'Delay' : 'Early'));
+      const ch = rec.facility && base1Data.arrivalByOrigin ? base1Data.arrivalByOrigin.get(rec.facility) : null;
+      const movMs = mov.dt ? new Date(mov.dt).getTime() : NaN;
+      return [
+        id, rota, xlData(mov.dt), mov.st, mov.nome,
+        isNaN(movMs) ? null : { t:'n', v: Math.max(0, Math.round((agora - movMs) / 360000) / 10), z:'0.0' }, row.detalhe || '', r.desc || '',
+        row.loc || '', ilha, rec.facility || '', rec.status ? d1SubLabel(stSub || stMain) : '',
+        row.inboundDate ? xlData(row.inboundDate) : (row.inboundRaw || ''), xlData(pe, true), prazo, ch ? [ch.dateStr, ch.timeStr].filter(Boolean).join(' ') : '',
+        mov.uid, mov.fonte, r.rev ? xlData(new Date(r.rev)) : null,
+        { t:'s', v:'Abrir pacote', l:{ Target: D1_MELI_URL + encodeURIComponent(id) } },
+        ...extras.map(c => (row.cols && row.cols[c.i]) || '')
+      ].map(v => v === '' ? null : v); // vazio fica vazio de verdade
+    });
+    const ws = XLSX.utils.aoa_to_sheet([cols.map(c => c[0]), ...linhas]);
+    ws['!cols'] = cols.map(c => ({ wch: c[1] }));
+    ws['!autofilter'] = { ref: ws['!ref'] };
+    return ws;
+  }
+
   function buildExtractWorkbook(){
     const wb = XLSX.utils.book_new();
-
-    const d1Data = [['ID do Pacote'], ...d1CardIds().map(id => [id])]; // mesmos do card D-1
-    const onWayData = [['ID do Pacote'], ...lastMetricIds.onWay.map(id => [id])];
-    const recebidoData = [['ID do Pacote'], ...lastMetricIds.recebido.map(id => [id])];
-
-    const wsD1 = XLSX.utils.aoa_to_sheet(d1Data);
-    const wsOnWay = XLSX.utils.aoa_to_sheet(onWayData);
-    const wsRecebido = XLSX.utils.aoa_to_sheet(recebidoData);
-
-    XLSX.utils.book_append_sheet(wb, wsD1, 'D-1');
-    XLSX.utils.book_append_sheet(wb, wsOnWay, 'On Way');
-    XLSX.utils.book_append_sheet(wb, wsRecebido, 'Recebido do dia');
-
+    XLSX.utils.book_append_sheet(wb, buildExtractSheet(d1CardIds()), 'D-1'); // mesmos do card D-1
+    XLSX.utils.book_append_sheet(wb, buildExtractSheet(lastMetricIds.onWay), 'On Way');
+    XLSX.utils.book_append_sheet(wb, buildExtractSheet(lastMetricIds.recebido), 'Recebido do dia');
     return wb;
   }
 
-  function extractData(){
+  async function extractData(){
     const btn = document.getElementById('btnExtractData');
     const hint = document.getElementById('exportHint');
     const original = btn.innerHTML;
-
-    const wb = buildExtractWorkbook();
-    const fileName = 'ids_d1_onway_recebido_' + new Date().toISOString().slice(0,10) + '.xlsx';
-    XLSX.writeFile(wb, fileName);
-
-    btn.innerHTML = '<span class="export-icon">✅</span> Baixado!';
-    hint.textContent = 'arquivo .xlsx baixado com abas D-1 / On Way / Recebido do dia';
-    setTimeout(()=>{ btn.innerHTML = original; }, 1800);
+    btn.disabled = true;
+    btn.innerHTML = '<span class="export-icon">⏳</span> Montando o Excel…';
+    try{
+      // pega as últimas consultas e bipagens do banco; se ele demorar, segue com o que já está na tela
+      await Promise.race([
+        Promise.all([loadD1Analise(), d1LoadQueryData()]),
+        new Promise(res => setTimeout(res, 12000))
+      ]);
+      const wb = buildExtractWorkbook();
+      XLSX.writeFile(wb, 'ids_d1_onway_recebido_' + d1Hoje() + '.xlsx', { compression:true });
+      const d1 = d1CardIds();
+      const semMov = d1.filter(id => !ultimaMovimentacao(id, d1Row(id)).dt).length;
+      btn.innerHTML = '<span class="export-icon">✅</span> Baixado!';
+      hint.textContent = 'Excel baixado com rota, origem, última movimentação e quem bipou'
+        + (semMov ? ' · ' + fmt(semMov) + ' de ' + fmt(d1.length) + ' D-1 ainda sem movimentação (suba a query na Análise D-1)' : '');
+    }catch(err){
+      console.error('Exportação do Excel:', err);
+      btn.innerHTML = original;
+      showError('Não consegui montar o Excel: ' + (err.message || err));
+    }finally{
+      btn.disabled = false;
+      setTimeout(()=>{ btn.innerHTML = original; }, 1800);
+    }
   }
 
   document.getElementById('btnExtractData').addEventListener('click', extractData);
