@@ -3028,9 +3028,54 @@
     return ws;
   }
 
+  // aba "Comparar": cola os IDs novos na coluna A e as fórmulas (PROCX) dizem quem já saiu da aba D-1
+  // as colunas da aba D-1 usadas aqui: A = ID, B = Rota, C = Última movimentação, D = Status, E = Quem bipou
+  const CMP_INI = 6, CMP_MAX = 3000; // primeira linha da colagem / quantos IDs cabem
+  function buildCompareSheet(nD1){
+    const n = Math.max(1, nD1), fim = CMP_INI + CMP_MAX - 1, fimD1 = CMP_INI + n - 1;
+    const d1 = c => "'D-1'!$" + c + '$2:$' + c + '$' + (n + 1);
+    const colados = '$L$' + CMP_INI + ':$L$' + fim, ordem = '$M$' + CMP_INI + ':$M$' + fimD1;
+    const ws = {};
+    const txt = (a, v) => { ws[a] = { t:'s', v }; };
+    const fx = (a, f, v, z) => { ws[a] = Object.assign({ t: typeof v === 'number' ? 'n' : 's', f, v }, z ? { z } : {}); };
+    txt('A1', '1) Apague os IDs antigos e cole os IDs novos na coluna A, a partir da célula A' + CMP_INI + '.  2) A lista JÁ SAÍRAM se preenche sozinha.');
+    ['IDs analisados (aba D-1)', 'IDs colados', 'Já saíram', 'Continuam no D-1', 'Novos (não estavam)'].forEach((t, i) => txt('ABEFG'[i] + '2', t));
+    fx('A3', 'COUNTA(' + d1('A') + ')', nD1);
+    fx('B3', 'COUNTIF(' + colados + ',"?*")', 0);
+    fx('E3', 'IF($B$3=0,0,MAX(' + ordem + '))', 0);
+    fx('F3', 'IF($B$3=0,0,$A$3-$E$3)', 0);
+    fx('G3', 'COUNTIF($B$' + CMP_INI + ':$B$' + fim + ',"NOVO")', 0);
+    fx('A4', 'IF(COUNTA($A$' + (fim + 1) + ':$A$20000)>0,"ATENÇÃO: cabem até ' + CMP_MAX + ' IDs — os que passaram não foram comparados","")', '');
+    ['COLE OS NOVOS IDs AQUI', 'Situação', 'Rota'].forEach((t, i) => txt('ABC'[i] + (CMP_INI - 1), t));
+    ['JÁ SAÍRAM (ID)', 'Rota', 'Última movimentação', 'Status da última movimentação', 'Quem bipou'].forEach((t, i) => txt('EFGHI'[i] + (CMP_INI - 1), t));
+    txt('L' + (CMP_INI - 1), 'auxiliar: ID colado'); txt('M' + (CMP_INI - 1), 'auxiliar: ordem de saída');
+    for(let i = CMP_INI; i <= fim; i++){
+      // aceita ID colado como número ou texto, com espaço sobrando ou com o cabeçalho junto
+      const limpo = 'TRIM(SUBSTITUTE(A' + i + ',_xlfn.UNICHAR(160),""))';
+      fx('L' + i, 'IF(ISNUMBER(IFERROR(VALUE(' + limpo + '),"")),' + limpo + ',"")', '');
+      fx('B' + i, 'IF(L' + i + '="","",IF(_xlfn.XLOOKUP(L' + i + ',' + d1('A') + ',' + d1('A') + ',"")="","NOVO","CONTINUA NO D-1"))', '');
+      fx('C' + i, 'IF(L' + i + '="","",_xlfn.XLOOKUP(L' + i + ',' + d1('A') + ',' + d1('B') + ',"")&"")', '');
+    }
+    for(let k = 1; k <= n; k++){
+      const i = CMP_INI + k - 1;
+      const busca = c => '_xlfn.XLOOKUP(' + k + ',' + ordem + ',' + d1(c) + ',"")';
+      // numera só quem estava no D-1 e não aparece nos IDs colados
+      fx('M' + i, "IF(OR($B$3=0,'D-1'!A" + (k + 1) + '=""),"",IF(_xlfn.XLOOKUP(\'D-1\'!A' + (k + 1) + ',' + colados + ',' + colados + ',"")="",MAX($M$' + (CMP_INI - 1) + ':M' + (i - 1) + ')+1,""))', '');
+      fx('E' + i, busca('A') + '&""', '');
+      fx('F' + i, busca('B') + '&""', '');
+      fx('G' + i, 'IF(' + busca('C') + '="","",' + busca('C') + ')', '', 'dd/mm/yyyy hh:mm');
+      fx('H' + i, busca('D') + '&""', '');
+      fx('I' + i, busca('E') + '&""', '');
+    }
+    ws['!ref'] = 'A1:M' + Math.max(fim, fimD1);
+    ws['!cols'] = [26, 20, 12, 3, 18, 18, 20, 30, 30, 3, 3, 16, 16].map((w, i) => i > 10 ? { wch:w, hidden:true } : { wch:w });
+    return ws;
+  }
+
   function buildExtractWorkbook(){
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, buildExtractSheet(d1CardIds()), 'D-1'); // mesmos do card D-1
+    XLSX.utils.book_append_sheet(wb, buildCompareSheet(d1CardIds().length), 'Comparar');
     XLSX.utils.book_append_sheet(wb, buildExtractSheet(lastMetricIds.onWay), 'On Way');
     XLSX.utils.book_append_sheet(wb, buildExtractSheet(lastMetricIds.recebido), 'Recebido do dia');
     return wb;
