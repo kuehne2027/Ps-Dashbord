@@ -3049,9 +3049,43 @@
     return new Blob([new Uint8Array(XLSX.CFB.write(zip, { type:'array', fileType:'zip', compression:true }))], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   }
 
+  // já processado = última situação conhecida é no carrinho / pronto pra rota (ou depois disso).
+  // "Pra despachar" (sorting) continua pendente.
+  const EXP_FORA = new Set(['No carrinho', 'Pronto pra rota', 'Despachado', 'Entregue']);
+  function d1Pendente(id){
+    const row = d1Row(id), r = d1DoCiclo(d1Data[id]) ? d1Data[id] : null;
+    const mov = ultimaMovimentacao(id, row);
+    const fora = t => { const x = t ? d1SysSt(t) : null; return !!(x && EXP_FORA.has(x.k)); };
+    return !(fora(mov.st) || fora(row && row.loc) || (r && !r.dt && fora(r.st)));
+  }
+  function d1ExportIds(){ return d1CardIds().filter(d1Pendente); }
+
+  // aba "Pendentes": lista sozinha os da aba D-1 que não estão "JÁ SAIU" (sem colar nada, mostra todos)
+  function buildPendentesSheet(ids){
+    const ws = XLSX.utils.aoa_to_sheet([['Link no sistema', 'ID do Pacote', 'Rota', 'Última movimentação', 'Quem bipou', 'Localização', null, 'auxiliar: ordem']]);
+    const fim = ids.length + 1;
+    ids.forEach((id, k) => {
+      const i = k + 2, row = d1Row(id) || {}, mov = ultimaMovimentacao(id, row), dt = xlData(mov.dt);
+      const pega = c => 'IFERROR(INDEX(\'D-1\'!$' + c + '$2:$' + c + '$' + fim + ',MATCH(' + (k + 1) + ',$H$2:$H$' + fim + ',0)),"")';
+      const tx = (c, f, v) => { ws[c + i] = { t:'s', f, v: v || '' }; };
+      ws['H' + i] = { t:'n', f: 'IF(\'D-1\'!G' + i + '="JÁ SAIU","",MAX($H$1:H' + (i - 1) + ')+1)', v: k + 1 };
+      tx('A', 'IF(B' + i + '="","",HYPERLINK("' + D1_MELI_URL + '"&B' + i + ',"Abrir pacote"))', 'Abrir pacote');
+      tx('B', pega('B') + '&""', id);
+      tx('C', pega('C') + '&""', d1Rota(id));
+      ws['D' + i] = Object.assign({ t:'s', v:'' }, dt || {}, { f: 'IF(' + pega('D') + '="","",' + pega('D') + ')', z:'dd/mm/yyyy hh:mm' });
+      tx('E', pega('E') + '&""', mov.nome);
+      tx('F', pega('H') + '&""', row.loc);
+    });
+    ws['!ref'] = 'A1:H' + fim;
+    ws['!cols'] = [16, 15, 12, 19, 30, 24, 3].map(w => ({ wch:w })).concat({ wch:14, hidden:true });
+    return ws;
+  }
+
   function buildExtractWorkbook(){
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, buildExtractSheet(d1CardIds(), true), 'D-1'); // mesmos do card D-1
+    const d1 = d1ExportIds(); // card D-1 menos os que já estão no carrinho / prontos pra rota
+    XLSX.utils.book_append_sheet(wb, buildExtractSheet(d1, true), 'D-1');
+    XLSX.utils.book_append_sheet(wb, buildPendentesSheet(d1), 'Pendentes');
     XLSX.utils.book_append_sheet(wb, buildExtractSheet(lastMetricIds.onWay), 'On Way');
     XLSX.utils.book_append_sheet(wb, buildExtractSheet(lastMetricIds.recebido), 'Recebido do dia');
     return wb;
@@ -3070,7 +3104,7 @@
         new Promise(res => setTimeout(res, 12000))
       ]);
       const wb = buildExtractWorkbook();
-      const d1 = d1CardIds();
+      const d1 = d1ExportIds(), tirados = d1CardIds().length - d1.length;
       const link = document.createElement('a');
       link.href = URL.createObjectURL(pintarExcel(wb, d1.length));
       link.download = 'ids_d1_onway_recebido_' + d1Hoje() + '.xlsx';
@@ -3078,7 +3112,8 @@
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
       const semMov = d1.filter(id => !ultimaMovimentacao(id, d1Row(id)).dt).length;
       btn.innerHTML = '<span class="export-icon">✅</span> Baixado!';
-      hint.textContent = 'Excel baixado com rota, última movimentação e quem bipou'
+      hint.textContent = 'Excel baixado · ' + fmt(d1.length) + ' D-1 pendentes'
+        + (tirados ? ' · ' + fmt(tirados) + ' no carrinho/pronto pra rota ficaram de fora' : '')
         + (semMov ? ' · ' + fmt(semMov) + ' de ' + fmt(d1.length) + ' D-1 ainda sem movimentação (suba a query na Análise D-1)' : '');
     }catch(err){
       console.error('Exportação do Excel:', err);
