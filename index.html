@@ -2990,7 +2990,7 @@
     return c.reduce((m, x) => !m || x.dt.slice(0,16) > m.dt.slice(0,16) ? x : m, null) || { dt:'', nome:'', uid:'', st:'', fonte:'Sem movimentação registrada' };
   }
 
-  function buildExtractSheet(ids){
+  function buildExtractSheet(ids, comparar){
     const agora = new Date();
     const extras = (base2Rows && base2Rows.extras) || [];
     const cols = [
@@ -3022,60 +3022,58 @@
         ...extras.map(c => (row.cols && row.cols[c.i]) || '')
       ].map(v => v === '' ? null : v); // vazio fica vazio de verdade
     });
+    if(comparar) addCompareCols(cols, linhas);
     const ws = XLSX.utils.aoa_to_sheet([cols.map(c => c[0]), ...linhas]);
     ws['!cols'] = cols.map(c => ({ wch: c[1] }));
     ws['!autofilter'] = { ref: ws['!ref'] };
     return ws;
   }
 
-  // aba "Comparar": cola os IDs novos na coluna A e as fórmulas (PROCX) dizem quem já saiu da aba D-1
-  // as colunas da aba D-1 usadas aqui: A = ID, B = Rota, C = Última movimentação, D = Status, E = Quem bipou
-  const CMP_INI = 6, CMP_MAX = 3000; // primeira linha da colagem / quantos IDs cabem
-  function buildCompareSheet(nD1){
-    const n = Math.max(1, nD1), fim = CMP_INI + CMP_MAX - 1, fimD1 = CMP_INI + n - 1;
-    const d1 = c => "'D-1'!$" + c + '$2:$' + c + '$' + (n + 1);
-    const colados = '$L$' + CMP_INI + ':$L$' + fim, ordem = '$M$' + CMP_INI + ':$M$' + fimD1;
-    const ws = {};
-    const txt = (a, v) => { ws[a] = { t:'s', v }; };
-    const fx = (a, f, v, z) => { ws[a] = Object.assign({ t: typeof v === 'number' ? 'n' : 's', f, v }, z ? { z } : {}); };
-    txt('A1', '1) Apague os IDs antigos e cole os IDs novos na coluna A, a partir da célula A' + CMP_INI + '.  2) A lista JÁ SAÍRAM se preenche sozinha.');
-    ['IDs analisados (aba D-1)', 'IDs colados', 'Já saíram', 'Continuam no D-1', 'Novos (não estavam)'].forEach((t, i) => txt('ABEFG'[i] + '2', t));
-    fx('A3', 'COUNTA(' + d1('A') + ')', nD1);
-    fx('B3', 'COUNTIF(' + colados + ',"?*")', 0);
-    fx('E3', 'IF($B$3=0,0,MAX(' + ordem + '))', 0);
-    fx('F3', 'IF($B$3=0,0,$A$3-$E$3)', 0);
-    fx('G3', 'COUNTIF($B$' + CMP_INI + ':$B$' + fim + ',"NOVO")', 0);
-    fx('A4', 'IF(COUNTA($A$' + (fim + 1) + ':$A$20000)>0,"ATENÇÃO: cabem até ' + CMP_MAX + ' IDs — os que passaram não foram comparados","")', '');
-    ['COLE OS NOVOS IDs AQUI', 'Situação', 'Rota'].forEach((t, i) => txt('ABC'[i] + (CMP_INI - 1), t));
-    ['JÁ SAÍRAM (ID)', 'Rota', 'Última movimentação', 'Status da última movimentação', 'Quem bipou'].forEach((t, i) => txt('EFGHI'[i] + (CMP_INI - 1), t));
-    txt('L' + (CMP_INI - 1), 'auxiliar: ID colado'); txt('M' + (CMP_INI - 1), 'auxiliar: ordem de saída');
-    for(let i = CMP_INI; i <= fim; i++){
-      // aceita ID colado como número ou texto, com espaço sobrando ou com o cabeçalho junto
-      const limpo = 'TRIM(SUBSTITUTE(A' + i + ',_xlfn.UNICHAR(160),""))';
-      fx('L' + i, 'IF(ISNUMBER(IFERROR(VALUE(' + limpo + '),"")),' + limpo + ',"")', '');
-      fx('B' + i, 'IF(L' + i + '="","",IF(_xlfn.XLOOKUP(L' + i + ',' + d1('A') + ',' + d1('A') + ',"")="","NOVO","CONTINUA NO D-1"))', '');
-      fx('C' + i, 'IF(L' + i + '="","",_xlfn.XLOOKUP(L' + i + ',' + d1('A') + ',' + d1('B') + ',"")&"")', '');
-    }
-    for(let k = 1; k <= n; k++){
-      const i = CMP_INI + k - 1;
-      const busca = c => '_xlfn.XLOOKUP(' + k + ',' + ordem + ',' + d1(c) + ',"")';
-      // numera só quem estava no D-1 e não aparece nos IDs colados
-      fx('M' + i, "IF(OR($B$3=0,'D-1'!A" + (k + 1) + '=""),"",IF(_xlfn.XLOOKUP(\'D-1\'!A' + (k + 1) + ',' + colados + ',' + colados + ',"")="",MAX($M$' + (CMP_INI - 1) + ':M' + (i - 1) + ')+1,""))', '');
-      fx('E' + i, busca('A') + '&""', '');
-      fx('F' + i, busca('B') + '&""', '');
-      fx('G' + i, 'IF(' + busca('C') + '="","",' + busca('C') + ')', '', 'dd/mm/yyyy hh:mm');
-      fx('H' + i, busca('D') + '&""', '');
-      fx('I' + i, busca('E') + '&""', '');
-    }
-    ws['!ref'] = 'A1:M' + Math.max(fim, fimD1);
-    ws['!cols'] = [26, 20, 12, 3, 18, 18, 20, 30, 30, 3, 3, 16, 16].map((w, i) => i > 10 ? { wch:w, hidden:true } : { wch:w });
-    return ws;
+  // ---- comparação dentro da aba D-1: cola os IDs novos na coluna B, a C responde e o que bate fica azul ----
+  const CMP_FIM = 10000; // até que linha a coluna B é lida
+  function addCompareCols(cols, linhas){
+    const B = '$B$2:$B$' + CMP_FIM;
+    cols.splice(1, 0, ['COLE OS NOVOS IDs AQUI', 28], ['Resultado', 26]);
+    linhas.forEach((l, k) => {
+      const a = 'A' + (k + 2);
+      // CONT.SE duas vezes: pega o ID colado como número, como texto e com espaço sobrando
+      l.splice(1, 0, null, { t:'s', v:'', f: 'IF(COUNTA(' + B + ')=0,"",IF(COUNTIF(' + B + ',' + a + ')+COUNTIF(' + B + ',"*"&' + a + '&"*")>0,"AINDA NO D-1","JÁ SAIU"))' });
+    });
+  }
+  // o SheetJS não grava cor: acrescenta no arquivo pronto o cabeçalho azul, a linha 1 fixa e a pintura automática da aba D-1
+  function pintarExcel(wb, nD1){
+    const zip = XLSX.CFB.read(new Uint8Array(XLSX.write(wb, { type:'array', bookType:'xlsx' })), { type:'array' });
+    const editar = (caminho, fn) => {
+      const f = XLSX.CFB.find(zip, caminho); if(!f) throw new Error('parte ' + caminho + ' não encontrada');
+      f.content = new TextEncoder().encode(fn(new TextDecoder().decode(new Uint8Array(f.content)))); f.size = f.content.length;
+    };
+    const fill = c => '<fill><patternFill patternType="solid"><fgColor rgb="FF' + c + '"/><bgColor indexed="64"/></patternFill></fill>';
+    let nXf = 0;
+    editar('/xl/styles.xml', x => {
+      const soma = (tag, extra, n) => { let ini = 0; x = x.replace(new RegExp('<' + tag + ' count="(\\d+)"([^>]*)>([\\s\\S]*?)</' + tag + '>'), (_, c, at, corpo) => { ini = +c; return '<' + tag + ' count="' + (ini + n) + '"' + at + '>' + corpo + extra + '</' + tag + '>'; }); return ini; };
+      const fo = soma('fonts', '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FF7C2D12"/><name val="Calibri"/><family val="2"/></font>', 2);
+      const fi = soma('fills', fill('003369') + fill('FFD966') + fill('FFF9E5'), 3);
+      const xf = (num, fonte, f) => '<xf numFmtId="' + num + '" fontId="' + fonte + '" fillId="' + f + '" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/>';
+      nXf = soma('cellXfs', xf(0, fo, fi) + xf(0, fo + 1, fi + 1) + xf(49, 0, fi + 2), 3); // cabeçalho, cabeçalho da colagem, células da colagem
+      const dxf = '<dxfs count="1"><dxf><font><b/><color rgb="FFFFFFFF"/></font><fill><patternFill patternType="solid"><fgColor rgb="FF1A73E8"/><bgColor rgb="FF1A73E8"/></patternFill></fill></dxf></dxfs>';
+      return x.replace(/<dxfs[^>]*\/>|<dxfs[^>]*>[\s\S]*?<\/dxfs>/, dxf);
+    });
+    wb.SheetNames.forEach((nome, k) => editar('/xl/worksheets/sheet' + (k + 1) + '.xml', x => {
+      x = x.replace(/<sheetViews>[\s\S]*?<\/sheetViews>/, '<sheetViews><sheetView workbookViewId="0"' + (k ? '' : ' tabSelected="1"') + '><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
+      x = x.replace(/<row r="1"[^>]*>[\s\S]*?<\/row>/, r => r.replace(/<c r="([A-Z]+)1"/g, (m, c) => m + ' s="' + (nXf + (nome === 'D-1' && c === 'B' ? 1 : 0)) + '"'));
+      if(nome !== 'D-1') return x;
+      x = x.replace(/<col min="2" max="2"/, m => m + ' style="' + (nXf + 2) + '"');
+      const ult = Math.max(2, nD1 + 1);
+      const cf = '<conditionalFormatting sqref="A2:A' + ult + ' C2:C' + ult + '"><cfRule type="expression" dxfId="0" priority="1"><formula>$C2="AINDA NO D-1"</formula></cfRule></conditionalFormatting>'
+        + '<conditionalFormatting sqref="B2:B' + CMP_FIM + '"><cfRule type="expression" dxfId="0" priority="2"><formula>AND($B2&lt;&gt;"",COUNTIF($A$2:$A$' + ult + ',TRIM(SUBSTITUTE($B2,"\u00a0","")))&gt;0)</formula></cfRule></conditionalFormatting>';
+      return x.replace(/<autoFilter[^>]*?(?:\/>|>[\s\S]*?<\/autoFilter>)/, m => m + cf);
+    }));
+    return new Blob([new Uint8Array(XLSX.CFB.write(zip, { type:'array', fileType:'zip', compression:true }))], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   }
 
   function buildExtractWorkbook(){
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, buildExtractSheet(d1CardIds()), 'D-1'); // mesmos do card D-1
-    XLSX.utils.book_append_sheet(wb, buildCompareSheet(d1CardIds().length), 'Comparar');
+    XLSX.utils.book_append_sheet(wb, buildExtractSheet(d1CardIds(), true), 'D-1'); // mesmos do card D-1
     XLSX.utils.book_append_sheet(wb, buildExtractSheet(lastMetricIds.onWay), 'On Way');
     XLSX.utils.book_append_sheet(wb, buildExtractSheet(lastMetricIds.recebido), 'Recebido do dia');
     return wb;
@@ -3094,8 +3092,12 @@
         new Promise(res => setTimeout(res, 12000))
       ]);
       const wb = buildExtractWorkbook();
-      XLSX.writeFile(wb, 'ids_d1_onway_recebido_' + d1Hoje() + '.xlsx', { compression:true });
       const d1 = d1CardIds();
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(pintarExcel(wb, d1.length));
+      link.download = 'ids_d1_onway_recebido_' + d1Hoje() + '.xlsx';
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
       const semMov = d1.filter(id => !ultimaMovimentacao(id, d1Row(id)).dt).length;
       btn.innerHTML = '<span class="export-icon">✅</span> Baixado!';
       hint.textContent = 'Excel baixado com rota, origem, última movimentação e quem bipou'
