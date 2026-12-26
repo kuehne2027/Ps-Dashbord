@@ -2249,11 +2249,8 @@
       const inboundRaw = inboundIdx === -1 ? '' : (r[inboundIdx]||'').trim();
       const inboundDate = parseInboundDate(inboundRaw);
       const detalhe = detalheIdx === -1 ? '' : (r[detalheIdx]||'').trim();
-      out.push({id, loc, rota, inboundRaw, inboundDate, detalhe, cols: r});
+      out.push({id, loc, rota, inboundRaw, inboundDate, detalhe});
     }
-    // colunas do CSV que o painel não usa: vão junto no Excel exportado
-    const usadas = new Set([idIdx, locIdx, rotaIdx, inboundIdx, detalheIdx]);
-    out.extras = header.map((h, i) => ({ nome: String(h || '').trim(), i })).filter(c => c.nome && !usadas.has(c.i));
     return out;
   }
 
@@ -2991,35 +2988,20 @@
   }
 
   function buildExtractSheet(ids, comparar){
-    const agora = new Date();
-    const extras = (base2Rows && base2Rows.extras) || [];
+    // só as colunas que a Isis usa (na aba D-1 entram ainda a colagem e o resultado, depois do ID)
     const cols = [
-      // primeiro o que vai no report, depois o que ajuda na análise
-      ['ID do Pacote', 15], ['Rota', 12], ['Última movimentação', 19], ['Status da última movimentação', 30], ['Quem bipou', 30], ['Horas parado', 13], ['Detalhe', 14], ['Descrição', 34],
-      ['Localização', 24], ['Ilha', 7], ['Origem', 12], ['Status na planification', 22], ['Data de inbound', 17], ['Data prometida', 15], ['Prazo', 10], ['Chegada prevista da origem', 26],
-      ['ID do usuário', 14], ['Fonte da movimentação', 26], ['Reconsultado em', 17], ['Link no sistema', 16],
-      ...extras.map(c => [c.nome, Math.min(40, Math.max(14, c.nome.length + 2))])
+      ['ID do Pacote', 15], ['Rota', 12], ['Última movimentação', 19], ['Quem bipou', 30], ['Localização', 24],
+      ['Data prometida', 15], ['Chegada prevista da origem', 26], ['Link no sistema', 16]
     ];
     const linhas = ids.map(id => {
       const row = d1Row(id) || {};
       const rec = (base1Data.records && base1Data.records.get(id)) || {};
-      const r = d1DoCiclo(d1Data[id]) ? d1Data[id] : {};
       const mov = ultimaMovimentacao(id, row);
-      const rota = d1Rota(id);
-      const ilha = (rota.match(/^[A-Za-z]+/) || [''])[0].toUpperCase();
-      const [stMain, stSub] = String(rec.status || '').split('|');
-      const pe = rec.promiseEnd && !isNaN(rec.promiseEnd) ? rec.promiseEnd : null;
-      const prazo = !pe ? '' : (sameDay(pe, agora) ? 'On Time' : (pe < agora ? 'Delay' : 'Early'));
       const ch = rec.facility && base1Data.arrivalByOrigin ? base1Data.arrivalByOrigin.get(rec.facility) : null;
-      const movMs = mov.dt ? new Date(mov.dt).getTime() : NaN;
       return [
-        id, rota, xlData(mov.dt), mov.st, mov.nome,
-        isNaN(movMs) ? null : { t:'n', v: Math.max(0, Math.round((agora - movMs) / 360000) / 10), z:'0.0' }, row.detalhe || '', r.desc || '',
-        row.loc || '', ilha, rec.facility || '', rec.status ? d1SubLabel(stSub || stMain) : '',
-        row.inboundDate ? xlData(row.inboundDate) : (row.inboundRaw || ''), xlData(pe, true), prazo, ch ? [ch.dateStr, ch.timeStr].filter(Boolean).join(' ') : '',
-        mov.uid, mov.fonte, r.rev ? xlData(new Date(r.rev)) : null,
-        { t:'s', v:'Abrir pacote', l:{ Target: D1_MELI_URL + encodeURIComponent(id) } },
-        ...extras.map(c => (row.cols && row.cols[c.i]) || '')
+        id, d1Rota(id), xlData(mov.dt), mov.nome, row.loc || '',
+        xlData(rec.promiseEnd, true), ch ? [ch.dateStr, ch.timeStr].filter(Boolean).join(' ') : '',
+        { t:'s', v:'Abrir pacote', l:{ Target: D1_MELI_URL + encodeURIComponent(id) } }
       ].map(v => v === '' ? null : v); // vazio fica vazio de verdade
     });
     if(comparar) addCompareCols(cols, linhas);
@@ -3100,7 +3082,7 @@
       setTimeout(() => URL.revokeObjectURL(link.href), 60000);
       const semMov = d1.filter(id => !ultimaMovimentacao(id, d1Row(id)).dt).length;
       btn.innerHTML = '<span class="export-icon">✅</span> Baixado!';
-      hint.textContent = 'Excel baixado com rota, origem, última movimentação e quem bipou'
+      hint.textContent = 'Excel baixado com rota, última movimentação e quem bipou'
         + (semMov ? ' · ' + fmt(semMov) + ' de ' + fmt(d1.length) + ' D-1 ainda sem movimentação (suba a query na Análise D-1)' : '');
     }catch(err){
       console.error('Exportação do Excel:', err);
