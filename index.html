@@ -3007,7 +3007,7 @@
     return ws;
   }
 
-  // ---- comparação dentro da aba D-1: cola os IDs novos na coluna F, a G responde e o que bate fica azul ----
+  // ---- comparação dentro da aba D-1: cola os IDs novos na coluna F, a G responde e quem já saiu fica azul bebê ----
   const CMP_FIM = 10000; // até que linha a coluna F é lida
   function addCompareCols(cols, linhas){
     const F = '$F$2:$F$' + CMP_FIM;
@@ -3033,7 +3033,7 @@
       const fi = soma('fills', fill('003369') + fill('FFD966') + fill('FFF9E5'), 3);
       const xf = (num, fonte, f) => '<xf numFmtId="' + num + '" fontId="' + fonte + '" fillId="' + f + '" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/>';
       nXf = soma('cellXfs', xf(0, fo, fi) + xf(0, fo + 1, fi + 1) + xf(49, 0, fi + 2), 3); // cabeçalho, cabeçalho da colagem, células da colagem
-      const dxf = '<dxfs count="1"><dxf><font><b/><color rgb="FFFFFFFF"/></font><fill><patternFill patternType="solid"><fgColor rgb="FF1A73E8"/><bgColor rgb="FF1A73E8"/></patternFill></fill></dxf></dxfs>';
+      const dxf = '<dxfs count="1"><dxf><font><b/><color rgb="FF003369"/></font><fill><patternFill patternType="solid"><fgColor rgb="FFBFE3FF"/><bgColor rgb="FFBFE3FF"/></patternFill></fill></dxf></dxfs>';
       return x.replace(/<dxfs[^>]*\/>|<dxfs[^>]*>[\s\S]*?<\/dxfs>/, dxf);
     });
     wb.SheetNames.forEach((nome, k) => editar('/xl/worksheets/sheet' + (k + 1) + '.xml', x => {
@@ -3042,8 +3042,7 @@
       if(nome !== 'D-1') return x;
       x = x.replace(/<col min="6" max="6"/, m => m + ' style="' + (nXf + 2) + '"');
       const ult = Math.max(2, nD1 + 1);
-      const cf = '<conditionalFormatting sqref="B2:B' + ult + ' G2:G' + ult + '"><cfRule type="expression" dxfId="0" priority="1"><formula>$G2="AINDA NO D-1"</formula></cfRule></conditionalFormatting>'
-        + '<conditionalFormatting sqref="F2:F' + CMP_FIM + '"><cfRule type="expression" dxfId="0" priority="2"><formula>AND($F2&lt;&gt;"",COUNTIF($B$2:$B$' + ult + ',TRIM(SUBSTITUTE($F2,"\u00a0","")))&gt;0)</formula></cfRule></conditionalFormatting>';
+      const cf = '<conditionalFormatting sqref="B2:B' + ult + ' G2:G' + ult + '"><cfRule type="expression" dxfId="0" priority="1"><formula>$G2="JÁ SAIU"</formula></cfRule></conditionalFormatting>';
       return x.replace(/<autoFilter[^>]*?(?:\/>|>[\s\S]*?<\/autoFilter>)/, m => m + cf);
     }));
     return new Blob([new Uint8Array(XLSX.CFB.write(zip, { type:'array', fileType:'zip', compression:true }))], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
