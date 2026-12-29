@@ -3327,6 +3327,9 @@
     const prev = d1DoCiclo(d1Data[id]) ? d1Data[id] : {};
     const cur = Object.assign({ dt:'', nome:'', desc:'' }, prev);
     cur[field] = value;
+    const wR = d1Row(id), gR = d1RotaGuardada(id); // rota e tipo vão junto da consulta, pra não sumirem quando o pacote sair do CSV
+    if(field !== 'rota'){ const rt = (wR && wR.rota) || cur.rota || (gR && gR.rota) || ''; if(rt) cur.rota = rt; }
+    const tp = (wR && wR.detalhe) || cur.tipo || (gR && gR.tipo) || ''; if(tp) cur.tipo = tp;
     if(field === 'dt' || field === 'nome') cur.src = 'manual';
     cur.ciclo = d1CicloAtual();
     cur.upd = new Date().toISOString();
@@ -3446,9 +3449,34 @@
     }
     return d1RowCache.map.get(id);
   }
+  // O pacote processado some do CSV de faltantes e levaria a rota/tipo junto. Por isso ficam guardados:
+  // no registro da consulta (banco, vale pra todos) e, pros D-1 que já passaram por aqui, neste computador.
+  const D1_ROTA_LS = 'd1-rotas';
+  let d1RotaCache = null, d1RotaSrc = null;
+  function d1RotaGuardada(id){
+    if(!d1RotaCache){
+      try{ d1RotaCache = JSON.parse(localStorage.getItem(D1_ROTA_LS) || '{}') || {}; }catch(e){ d1RotaCache = {}; }
+      for(const k in d1RotaCache) if(!d1DoCiclo(d1RotaCache[k])) delete d1RotaCache[k];
+    }
+    return d1RotaCache[id] || null;
+  }
+  function d1GuardaRotas(){
+    if(!base2Rows || d1RotaSrc === base2Rows) return; // uma vez por CSV carregado
+    d1RotaGuardada('');
+    const ids = new Set(d1AllD1());
+    if(!ids.size) return;
+    d1RotaSrc = base2Rows;
+    for(const k in d1Data) ids.add(k);
+    ids.forEach(id => { const w = d1Row(id); if(w && (w.rota || w.detalhe)) d1RotaCache[id] = { rota: w.rota || '', tipo: w.detalhe || '', ciclo: d1CicloAtual() }; });
+    try{ localStorage.setItem(D1_ROTA_LS, JSON.stringify(d1RotaCache)); }catch(e){}
+  }
   function d1Rota(id){
     const row = d1Row(id);
     if(row && row.rota) return row.rota;
+    const r = d1DoCiclo(d1Data[id]) ? d1Data[id] : null;
+    if(r && r.rota) return r.rota;
+    const g = d1RotaGuardada(id);
+    if(g && g.rota) return g.rota;
     const rec = base1Data && base1Data.records && base1Data.records.get(id);
     return rec && rec.rota ? rec.rota : '';
   }
@@ -3489,7 +3517,9 @@
   }
   function d1Detalhe(id){
     const row = d1Row(id);
-    return row && row.detalhe ? row.detalhe : '';
+    if(row) return row.detalhe || '';
+    const r = d1DoCiclo(d1Data[id]) ? d1Data[id] : null, g = d1RotaGuardada(id);
+    return (r && r.tipo) || (g && g.tipo) || '';
   }
   const D1_AV_COLORS = ['#0B5FA5','#1E9E63','#C97D0C','#7C3AED','#DB2777','#0891B2','#DC2626','#4F46E5','#059669','#B45309'];
   function d1AvColor(n){ let h = 0; for(const c of String(n)) h = (h*31 + c.charCodeAt(0)) >>> 0; return D1_AV_COLORS[h % D1_AV_COLORS.length]; }
@@ -3502,6 +3532,7 @@
     return { date: m[3] + '/' + m[2], time: m[4] ? (m[4] + ':' + m[5]) : '' };
   }
   function d1ReportIds(){
+    d1GuardaRotas();
     let ids = d1CardIds(); // report = os mesmos pacotes do card D-1
     const v = x => (document.getElementById(x) || {}).value || '';
     if(v('d1FSit') === 'hoje'){
@@ -3649,6 +3680,7 @@
       const ed = editing ? `<div class="fg-edit no-print" data-id="${d1Esc(id)}">
           <label>Última movimentação<input type="datetime-local" data-e="dt" value="${d1Esc(r.dt||'')}"></label>
           <label>Quem bipou<input type="text" data-e="nome" list="d1Nomes" value="${d1Esc(r.nome||'')}"></label>
+          <label>Rota<input type="text" data-e="rota" value="${d1Esc(rota)}" placeholder="ex.: VN5_PM1"></label>
           <label>Status<input type="text" data-e="st" list="d1PStList" value="${d1Esc(d1StAuto(r.dt, r.st))}"></label>
           <label class="wide">Detalhe do pacote<input type="text" data-e="desc" value="${d1Esc(r.desc||'')}"></label>
           <div class="fg-edit-btns">
@@ -4185,6 +4217,12 @@
     d1MarkFound(el, el.value);
   }
   ['input','change'].forEach(ev => document.getElementById('d1PDt').addEventListener(ev, d1StPainel));
+  // rota escrita na página colada (ex.: VN5_PM1, >A15_PM1) — só usa se aparecer uma única
+  let d1RotaPagina = null;
+  function d1AchaRota(text){
+    const a = new Set((String(text).match(/(?:^|[^A-Z0-9_])(>?[A-Z]{1,2}\d{1,2}_(?:AM|PM|SD|CHP)\d?)(?![A-Z0-9_])/g) || []).map(x => x.replace(/^[^A-Z>]/, '')));
+    return a.size === 1 ? Array.from(a)[0] : '';
+  }
   function d1ApplyPaste(auto){
     const text = document.getElementById('d1PasteBox').value;
     if(!text.trim()) return;
@@ -4198,6 +4236,7 @@
     }
     const r = d1ParsePage(text);
     const cur = document.getElementById('d1PId').value;
+    d1RotaPagina = { id: r.id || cur, rota: d1AchaRota(text) };
     // preenche a linha da tabela na hora (só quando o ID veio da própria página colada)
     d1FillPasteIdSelect(r.id || cur);
     const dtEl = document.getElementById('d1PDt'), nmEl = document.getElementById('d1PNome');
@@ -4287,6 +4326,8 @@
     const stGrava = st === D1_ST_HOJE ? (d1StMao || d1StPagina === D1_ST_HOJE || d1StDespachar(d1StPagina) ? D1_ST_HOJE : d1StPagina) : st; // no banco fica o status da página
     if(stGrava || (d1Data[id] && d1Data[id].st)) d1SetField(id, 'st', stGrava);
     if(st === D1_ST_HOJE && d1Data[id] && d1Data[id].sub) d1SetField(id, 'sub', ''); // vale a consulta de agora, não a query antiga
+    if(d1RotaPagina && d1RotaPagina.id === id && d1RotaPagina.rota && !d1Rota(id)) d1SetField(id, 'rota', d1RotaPagina.rota);
+    d1RotaPagina = null;
     if(jaTinha) d1SetField(id, 'rev', new Date().toISOString());
     const saiu = d1Resolved(id);
     renderD1Tab();
@@ -4319,6 +4360,7 @@
         if(inp.dataset.e === 'nome' && v) v = d1TitleCase(v);
         // "Recebido hoje" vem da data, então não grava por cima do status original
         if(inp.dataset.e === 'st' && v === D1_ST_HOJE && box.querySelector('[data-e="dt"]').value) v = r.st === D1_ST_HOJE ? '' : (r.st || '');
+        if(inp.dataset.e === 'rota'){ v = v.toUpperCase(); if(v === d1Rota(id)) return; }
         if(v !== (r[inp.dataset.e] || '')) d1SetField(id, inp.dataset.e, v);
       });
       d1SetField(id, 'rev', new Date().toISOString());
@@ -4495,7 +4537,8 @@
       const st = b.sub ? d1SubLabel(b.sub) : '';
       const stNovo = (fromQuery || !r.st) ? st : r.st;
       if(fromQuery && r.dt === v && r.uid === b.uid && (r.st || '') === stNovo && (r.nome || '') === nome) return;
-      d1Data[id] = Object.assign({ desc:'' }, r, { dt: v, uid: b.uid, sub: b.sub, st: stNovo, nome, src:'query', ciclo: d1CicloAtual(), upd: new Date().toISOString() });
+      d1Data[id] = Object.assign({ desc:'' }, r, { dt: v, uid: b.uid, sub: b.sub, st: stNovo, nome, src:'query', ciclo: d1CicloAtual(), upd: new Date().toISOString() },
+        d1Rota(id) ? { rota: d1Rota(id) } : null, d1Detalhe(id) ? { tipo: d1Detalhe(id) } : null);
       d1Dirty[id] = true;
       changed++;
     });
