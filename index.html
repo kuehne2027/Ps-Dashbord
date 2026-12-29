@@ -1346,7 +1346,7 @@
         </span>
       </div>
       <div class="d1-filters" id="d1Filters">
-        <label>Situação<select id="d1FSit" class="d1-filter"><option value="hoje" selected>Todos + os que consultei hoje (inclusive os que saíram do D-1)</option><option value="">Só os do card D-1</option><option value="done">Já consultados</option><option value="pend">Aguardando consulta</option></select></label>
+        <label>Situação<select id="d1FSit" class="d1-filter"><option value="" selected>Só os do card D-1</option><option value="hoje">Todos + os que consultei hoje (inclusive os que saíram do D-1)</option><option value="done">Já consultados</option><option value="pend">Aguardando consulta</option></select></label>
         <label>Rota<select id="d1FRota" class="d1-filter"><option value="">Todas</option></select></label>
         <label>Status<select id="d1FStatus" class="d1-filter"><option value="">Todos</option></select></label>
         <label>Tipo<select id="d1FTipo" class="d1-filter"><option value="">Todos</option><option value="vol">Só volumoso</option><option value="nvol">Sem volumoso</option></select></label>
@@ -3832,7 +3832,7 @@
   ['d1FSit','d1FRota','d1FStatus','d1FTipo','d1FColab'].forEach(x => document.getElementById(x).addEventListener('change', ()=>{ d1Page = 0; renderD1Report(); }));
   document.getElementById('d1FText').addEventListener('input', ()=>{ d1Page = 0; renderD1Report(); });
   document.getElementById('btnD1FClear').addEventListener('click', ()=>{
-    ['d1FSit','d1FRota','d1FStatus','d1FTipo','d1FColab','d1FText'].forEach(x => document.getElementById(x).value = ''); document.getElementById('d1FSit').value = 'hoje';
+    ['d1FSit','d1FRota','d1FStatus','d1FTipo','d1FColab','d1FText'].forEach(x => document.getElementById(x).value = '');
     d1Page = 0; renderD1Report();
   });
   document.getElementById('d1PageSize').addEventListener('change', ()=>{ d1Page = 0; renderD1Report(); });
