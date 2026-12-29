@@ -964,6 +964,9 @@
     <button class="export-btn" id="btnExtractData" disabled>
       <span class="export-icon">🔢</span> Baixar Excel completo (D-1 / On Way / Recebido)
     </button>
+    <button class="export-btn" id="btnFaltSheets" type="button" disabled title="Copia todos os faltantes e abre uma planilha nova do Google — lá é só Ctrl+V">
+      <span class="export-icon">📗</span> <span id="btnFaltSheetsTxt">Abrir faltantes no Sheets</span>
+    </button>
     <button class="export-btn" id="btnClearSaved" type="button" title="Remove as bases salvas no banco de dados do painel">
       <span class="export-icon">🗑️</span> Limpar dados salvos
     </button>
@@ -1419,6 +1422,7 @@
   // ---------- state ----------
   let base1Data = null; // { statusMap: Map(id->status), totalGeral: number }
   let base2Rows = null; // [{id, loc}]
+  let base2Raw = ''; // texto original do CSV de faltantes (todas as colunas)
   let excludedOrigins = new Set(); // origins hidden from the "Distribuição por Origem" chart
   let manualTotalGeral = null; // override manual do "Total Geral" (null = usar valor automático da base)
 
@@ -1746,6 +1750,7 @@
         .maybeSingle();
       if(row2 && row2.conteudo){
         base2Rows = parseBase2(row2.conteudo);
+        setBase2Raw(row2.conteudo);
         dropBase2._setStatus((row2.filename||'base salva') + ' · ' + fmt(base2Rows.length) + ' linhas (salvo)', true);
         if(row2.atualizado_em) d1SetFaltWhen(new Date(row2.atualizado_em));
       }
@@ -2253,6 +2258,35 @@
     }
     return out;
   }
+
+  // ---------- faltantes no Google Sheets: copia tudo e abre uma planilha nova (lá é só Ctrl+V) ----------
+  function setBase2Raw(text){
+    base2Raw = text || '';
+    document.getElementById('btnFaltSheets').disabled = !base2Raw;
+  }
+  function faltantesTSV(text){
+    return parseCSVText(text)
+      .filter(r => r && r.some(c => String(c || '').trim() !== ''))
+      .map(r => r.map(c => {
+        const v = String(c === undefined || c === null ? '' : c).replace(/^\uFEFF/, '').replace(/[\t\r\n]+/g, ' ').trim();
+        return /^[=+]/.test(v) ? "'" + v : v; // não deixa virar fórmula
+      }).join('\t')).join('\n');
+  }
+  document.getElementById('btnFaltSheets').addEventListener('click', async ()=>{
+    if(!base2Raw) return;
+    const lbl = document.getElementById('btnFaltSheetsTxt');
+    const tsv = faltantesTSV(base2Raw);
+    let ok = true;
+    try{ await navigator.clipboard.writeText(tsv); }
+    catch(e){
+      const ta = document.createElement('textarea'); ta.value = tsv; document.body.appendChild(ta); ta.select();
+      ok = document.execCommand('copy'); ta.remove();
+    }
+    if(!ok){ showError('Não consegui copiar os faltantes. Clique na página e tente de novo.'); return; }
+    const w = window.open('https://sheets.new', '_blank');
+    lbl.textContent = w ? 'Copiado ✓ aperte Ctrl+V na planilha' : 'Copiado ✓ abra sheets.new e aperte Ctrl+V';
+    setTimeout(()=>{ lbl.textContent = 'Abrir faltantes no Sheets'; }, 8000);
+  });
 
   // ---------- compute cards ----------
   function compute(){
@@ -4882,6 +4916,7 @@
     reader.onload = (e)=>{
       try{
         base2Rows = parseBase2(e.target.result);
+        setBase2Raw(e.target.result);
         d1SetFaltWhen(new Date());
         dropBase2._setStatus(file.name + ' · ' + fmt(base2Rows.length) + ' linhas', true);
         compute();
