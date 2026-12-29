@@ -4173,11 +4173,15 @@
     return true;
   }
   // painel de colagem: data de hoje preenche o status sozinho; se trocar a data, volta o status que veio da página
-  let d1StPagina = '';
+  // na colagem, "Para despachar" com data de hoje também é "Recebido hoje" (o pacote continua no D-1)
+  let d1StPagina = '', d1StMao = false; // d1StMao = você digitou o status: não mexe mais
+  function d1StDespachar(t){ const x = t ? d1SysSt(t) : null; return !!(x && x.k === 'Pra despachar'); }
+  document.getElementById('d1PSt').addEventListener('input', ()=>{ d1StMao = true; });
   function d1StPainel(){
+    if(d1StMao) return;
     const el = document.getElementById('d1PSt'), dt = document.getElementById('d1PDt').value;
     if(el.value.trim() !== D1_ST_HOJE) d1StPagina = el.value.trim();
-    el.value = d1StAuto(dt, d1StPagina);
+    el.value = d1EhHoje(dt) && d1StDespachar(d1StPagina) ? D1_ST_HOJE : d1StAuto(dt, d1StPagina);
     d1MarkFound(el, el.value);
   }
   ['input','change'].forEach(ev => document.getElementById('d1PDt').addEventListener(ev, d1StPainel));
@@ -4199,7 +4203,7 @@
     const dtEl = document.getElementById('d1PDt'), nmEl = document.getElementById('d1PNome');
     dtEl.value = r.dt || ''; nmEl.value = r.nome ? d1TitleCase(r.nome) : '';
     const stEl = document.getElementById('d1PSt');
-    stEl.value = r.st || '';
+    stEl.value = r.st || ''; d1StMao = false;
     d1MarkFound(document.getElementById('d1PId'), r.id); d1MarkFound(dtEl, r.dt); d1MarkFound(nmEl, r.nome); d1MarkFound(stEl, r.st);
     d1StPainel();
     const miss = [!r.id && !cur ? 'ID' : '', !r.dt ? 'data/hora' : '', !r.nome ? 'nome' : ''].filter(Boolean);
@@ -4266,7 +4270,7 @@
     document.getElementById('d1PasteBox').value = '';
     const mv = document.getElementById('d1Movs'); mv.innerHTML = ''; mv.style.display = 'none';
     ['d1PDt','d1PNome','d1PId','d1PSt'].forEach(x => d1MarkFound(document.getElementById(x), false));
-    document.getElementById('d1PDt').value = ''; document.getElementById('d1PNome').value = ''; document.getElementById('d1PSt').value = ''; d1StPagina = '';
+    document.getElementById('d1PDt').value = ''; document.getElementById('d1PNome').value = ''; document.getElementById('d1PSt').value = ''; d1StPagina = ''; d1StMao = false;
     window.__d1Pend = null;
   });
   document.getElementById('btnD1PSave').addEventListener('click', ()=>{
@@ -4280,8 +4284,9 @@
     if(nome) d1SetField(id, 'nome', nome);
     d1StPainel();
     const st = document.getElementById('d1PSt').value.trim();
-    const stGrava = st === D1_ST_HOJE ? (d1StPagina === D1_ST_HOJE ? '' : d1StPagina) : st; // no banco fica o status da página
+    const stGrava = st === D1_ST_HOJE ? (d1StMao || d1StPagina === D1_ST_HOJE || d1StDespachar(d1StPagina) ? D1_ST_HOJE : d1StPagina) : st; // no banco fica o status da página
     if(stGrava || (d1Data[id] && d1Data[id].st)) d1SetField(id, 'st', stGrava);
+    if(st === D1_ST_HOJE && d1Data[id] && d1Data[id].sub) d1SetField(id, 'sub', ''); // vale a consulta de agora, não a query antiga
     if(jaTinha) d1SetField(id, 'rev', new Date().toISOString());
     const saiu = d1Resolved(id);
     renderD1Tab();
