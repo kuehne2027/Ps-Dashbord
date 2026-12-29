@@ -3454,9 +3454,23 @@
   }
   // status do pacote na base do ciclo (planification): "at_station|sorting" -> "Sorting"
   const D1_ST_LABEL = { sorting:'Pra despachar', buffered:'Buffered', at_station:'Na estação', on_way:'A caminho', in_transit:'Em trânsito', delivered:'Entregue', picked:'Separado', staged:'Staged', ready_to_ship:'Pronto p/ envio', shipped:'Expedido', not_delivered:'Não entregue', returned:'Devolvido' };
+  // última movimentação com a data de hoje = "Recebido hoje" (sem status, "Na estação" ou "Recebido…").
+  // É calculado na hora e não vai pro banco: amanhã o mesmo pacote deixa de aparecer como recebido hoje.
+  // Status mais específicos (Pra despachar, No carrinho, Buffered, Avariado…) continuam valendo.
+  const D1_ST_HOJE = 'Recebido hoje';
+  function d1EhHoje(dt){ return !!dt && String(dt).slice(0,10) === d1Hoje(); }
+  function d1StAuto(dt, st){
+    st = String(st || '').trim();
+    const sys = st ? d1SysSt(st) : null;
+    if(st && !/^recebid[oa]/i.test(st) && !(sys && sys.k === 'Na estação')) return st;
+    if(d1EhHoje(dt)) return D1_ST_HOJE;
+    return dt && st === D1_ST_HOJE ? '' : st;
+  }
   function d1Status(id){
     // o report mostra só o status que veio da página colada do sistema
-    const stTxt = d1Data[id] && d1Data[id].st ? String(d1Data[id].st) : '';
+    const rSt = d1Data[id];
+    const stTxt = !rSt ? '' : (d1Resolved(id) ? String(rSt.st || '') : d1StAuto(rSt.dt, rSt.st)); // quem já saiu do D-1 não vira "Recebido hoje"
+    if(stTxt === D1_ST_HOJE) return { label: D1_ST_HOJE, cls:'st', raw: d1Data[id].st || '', sys: true };
     if(stTxt){ const sys = d1SysSt(stTxt); return { label: sys ? sys.k : stTxt, cls: sys ? sys.cls : '', raw: stTxt, sys: true }; }
     return { label:'', cls:'' };
     const raw = (base1Data && base1Data.statusMap && base1Data.statusMap.get(id)) || '';
@@ -3635,7 +3649,7 @@
       const ed = editing ? `<div class="fg-edit no-print" data-id="${d1Esc(id)}">
           <label>Última movimentação<input type="datetime-local" data-e="dt" value="${d1Esc(r.dt||'')}"></label>
           <label>Quem bipou<input type="text" data-e="nome" list="d1Nomes" value="${d1Esc(r.nome||'')}"></label>
-          <label>Status<input type="text" data-e="st" list="d1PStList" value="${d1Esc(r.st||'')}"></label>
+          <label>Status<input type="text" data-e="st" list="d1PStList" value="${d1Esc(d1StAuto(r.dt, r.st))}"></label>
           <label class="wide">Detalhe do pacote<input type="text" data-e="desc" value="${d1Esc(r.desc||'')}"></label>
           <div class="fg-edit-btns">
             <button type="button" class="export-btn primary" data-act="save">💾 Salvar</button>
@@ -4106,7 +4120,7 @@
     if(sel) el.value = sel;
     const stEl = document.getElementById('d1PSt');
     const stList = document.getElementById('d1PStList');
-    if(stList && !stList.options.length) stList.innerHTML = D1_SYS_ST.map(x => '<option value="' + d1Esc(x.k) + '">' + (x.res ? 'sai do D-1' : '') + '</option>').join('');
+    if(stList && !stList.options.length) stList.innerHTML = '<option value="' + D1_ST_HOJE + '"></option>' + D1_SYS_ST.map(x => '<option value="' + d1Esc(x.k) + '">' + (x.res ? 'sai do D-1' : '') + '</option>').join('');
     document.getElementById('btnD1NextId').disabled = !d1Ids().length;
     document.getElementById('btnD1OpenNext').disabled = !d1Ids().length;
   }
@@ -4158,6 +4172,15 @@
     document.getElementById('btnD1PSave').focus();
     return true;
   }
+  // painel de colagem: data de hoje preenche o status sozinho; se trocar a data, volta o status que veio da página
+  let d1StPagina = '';
+  function d1StPainel(){
+    const el = document.getElementById('d1PSt'), dt = document.getElementById('d1PDt').value;
+    if(el.value.trim() !== D1_ST_HOJE) d1StPagina = el.value.trim();
+    el.value = d1StAuto(dt, d1StPagina);
+    d1MarkFound(el, el.value);
+  }
+  ['input','change'].forEach(ev => document.getElementById('d1PDt').addEventListener(ev, d1StPainel));
   function d1ApplyPaste(auto){
     const text = document.getElementById('d1PasteBox').value;
     if(!text.trim()) return;
@@ -4178,6 +4201,7 @@
     const stEl = document.getElementById('d1PSt');
     stEl.value = r.st || '';
     d1MarkFound(document.getElementById('d1PId'), r.id); d1MarkFound(dtEl, r.dt); d1MarkFound(nmEl, r.nome); d1MarkFound(stEl, r.st);
+    d1StPainel();
     const miss = [!r.id && !cur ? 'ID' : '', !r.dt ? 'data/hora' : '', !r.nome ? 'nome' : ''].filter(Boolean);
     window.__d1Pend = (r.gp && r.precisaNome && r.dt) ? { id: r.id || cur, dt: r.dt } : null;
     if(window.__d1Pend){
@@ -4188,7 +4212,7 @@
       document.getElementById('d1PNome').focus();
       return; // falta o nome
     }
-    document.getElementById('d1PHint').textContent = miss.length ? 'não achei: ' + miss.join(', ') + ' — confira e complete' : ('achei tudo ✓' + (r.onde ? ' · ' + r.onde : '') + (r.st ? ' · status: ' + r.st : ' · status não identificado') + ' — confira e salve');
+    document.getElementById('d1PHint').textContent = miss.length ? 'não achei: ' + miss.join(', ') + ' — confira e complete' : ('achei tudo ✓' + (r.onde ? ' · ' + r.onde : '') + (stEl.value ? ' · status: ' + stEl.value : ' · status não identificado') + ' — confira e salve');
     document.getElementById('btnD1PSave').disabled = false;
     d1RenderMovs(r);
     // não salva sozinho: espera você conferir e apertar Salvar / Enter
@@ -4197,6 +4221,7 @@
   document.getElementById('d1Movs').addEventListener('click', (e)=>{
     const b = e.target.closest && e.target.closest('.d1-mov'); if(!b) return;
     document.getElementById('d1PDt').value = b.dataset.v;
+    d1StPainel();
     const nm = document.getElementById('d1PNome');
     nm.value = b.dataset.n ? d1TitleCase(b.dataset.n) : '';
     document.querySelectorAll('#d1Movs .d1-mov').forEach(x => x.classList.toggle('sel', x === b));
@@ -4241,7 +4266,7 @@
     document.getElementById('d1PasteBox').value = '';
     const mv = document.getElementById('d1Movs'); mv.innerHTML = ''; mv.style.display = 'none';
     ['d1PDt','d1PNome','d1PId','d1PSt'].forEach(x => d1MarkFound(document.getElementById(x), false));
-    document.getElementById('d1PDt').value = ''; document.getElementById('d1PNome').value = ''; document.getElementById('d1PSt').value = '';
+    document.getElementById('d1PDt').value = ''; document.getElementById('d1PNome').value = ''; document.getElementById('d1PSt').value = ''; d1StPagina = '';
     window.__d1Pend = null;
   });
   document.getElementById('btnD1PSave').addEventListener('click', ()=>{
@@ -4253,8 +4278,10 @@
     const jaTinha = !!(d1DoCiclo(d1Data[id]) && d1Data[id].dt); // já consultado antes = isto é uma reconsulta
     if(dt) d1SetField(id, 'dt', dt);
     if(nome) d1SetField(id, 'nome', nome);
+    d1StPainel();
     const st = document.getElementById('d1PSt').value.trim();
-    if(st || (d1Data[id] && d1Data[id].st)) d1SetField(id, 'st', st);
+    const stGrava = st === D1_ST_HOJE ? (d1StPagina === D1_ST_HOJE ? '' : d1StPagina) : st; // no banco fica o status da página
+    if(stGrava || (d1Data[id] && d1Data[id].st)) d1SetField(id, 'st', stGrava);
     if(jaTinha) d1SetField(id, 'rev', new Date().toISOString());
     const saiu = d1Resolved(id);
     renderD1Tab();
@@ -4285,6 +4312,8 @@
       box.querySelectorAll('[data-e]').forEach(inp => {
         let v = inp.value.trim();
         if(inp.dataset.e === 'nome' && v) v = d1TitleCase(v);
+        // "Recebido hoje" vem da data, então não grava por cima do status original
+        if(inp.dataset.e === 'st' && v === D1_ST_HOJE && box.querySelector('[data-e="dt"]').value) v = r.st === D1_ST_HOJE ? '' : (r.st || '');
         if(v !== (r[inp.dataset.e] || '')) d1SetField(id, inp.dataset.e, v);
       });
       d1SetField(id, 'rev', new Date().toISOString());
